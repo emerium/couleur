@@ -42,13 +42,23 @@ button:disabled{opacity:.4}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 96px);transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.on{opacity:1}
 video,canvas{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0}
+.desk .bar,.desk .hist,.desk .hint{width:min(600px,100%);align-self:center}
+.desk .hint{max-width:none;font-size:17px}
+.desk .live{width:150px;height:150px}
+.desk .hex{font-size:112px}
+.desk .sub{font-size:18px}
+.desk #result .info{align-items:center;text-align:center}
+.desk #start{align-items:center}
+.desk #start>*{width:min(600px,100%)}
+.desk #start h1{font-size:56px}
+kbd{font:inherit;font-size:13px;font-weight:600;opacity:.6;margin-left:8px;padding:1px 6px;border:1px solid currentColor;border-radius:6px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <main>
   <div class="cam" aria-hidden="true"></div>
-  <p class="hint">Plaque l'objet en haut de l'écran, juste sous la caméra, à 1 ou 2 cm. Luminosité au maximum.</p>
+  <p class="hint" id="hint">Plaque l'objet en haut de l'écran, juste sous la caméra, à 1 ou 2 cm. Luminosité au maximum.</p>
   <div class="mid">
     <div class="live" id="live" aria-label="Couleur vue en direct"></div>
     <div class="status" id="status">Caméra éteinte</div>
@@ -75,7 +85,7 @@ video,canvas{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;l
   <h1>La couleur de ce que tu tiens.</h1>
   <p>L'écran sert de lampe, la caméra avant mesure la lumière renvoyée par l'objet. Un flash noir mesure la lumière de la pièce et la retire.</p>
   <ol>
-    <li>Luminosité de l'iPhone au maximum.</li>
+    <li id="lum">Luminosité de l'iPhone au maximum.</li>
     <li>Une fois : appuie sur « Blanc » avec une feuille blanche.</li>
     <li>Objet mat, à plat, juste sous la caméra.</li>
   </ol>
@@ -221,6 +231,7 @@ function liveLoop() {
 
 $('go').onclick = async () => {
   $('err').textContent = '';
+  if (desk) (document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)?.call(document.documentElement)?.catch?.(() => {});
   if (!navigator.mediaDevices?.getUserMedia) { $('err').textContent = 'Caméra indisponible : la page doit être ouverte en https dans Safari.'; return; }
   try {
     const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: 'user', width: {ideal: 640}, height: {ideal: 480}}});
@@ -234,6 +245,24 @@ $('go').onclick = async () => {
     $('err').textContent = 'Accès caméra refusé ou impossible (' + (e.name || e) + ').';
   }
 };
+
+// MacBook : mise en page large, plein écran, raccourcis clavier
+const desk = matchMedia('(pointer:fine) and (min-width:900px)').matches;
+if (desk) {
+  document.body.classList.add('desk');
+  $('hint').textContent = "Tiens l'objet contre l'écran, juste sous la caméra, à 1 ou 2 cm. Luminosité du Mac au maximum.";
+  $('lum').textContent = 'Luminosité du Mac au maximum, page en plein écran.';
+  const k = (id, t, key) => $(id).innerHTML = t + '<kbd>' + key + '</kbd>';
+  k('calib', 'Blanc', 'W'); k('measure', 'Mesurer', 'Espace'); k('copy', 'Copier', 'C'); k('again', 'Encore', 'Espace');
+}
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || !track) return;
+  const res = $('result').classList.contains('on');
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); res ? $('again').click() : $('measure').click(); }
+  else if (e.key === 'Escape' && res) $('again').click();
+  else if ((e.key === 'w' || e.key === 'W') && !res) $('calib').click();
+  else if ((e.key === 'c' || e.key === 'C') && res) $('copy').click();
+});
 
 renderHist();
 }
