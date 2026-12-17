@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#ffffff">
+<title>Couleur</title>
+<style>
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:#fff;color:#111;font:17px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;transition:background .25s}
+body.black{background:#000!important;transition:none}
+body.black main{visibility:hidden}
+main{position:fixed;inset:0;display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top) + 14px) 20px calc(env(safe-area-inset-bottom) + 18px)}
+.cam{align-self:center;width:132px;height:6px;border-radius:3px;background:#e9e9e9;margin-top:2px}
+.hint{text-align:center;color:#666;font-size:15px;margin:14px auto 0;max-width:30ch}
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+.live{width:88px;height:88px;border-radius:50%;border:1px solid #0001;background:#ddd;box-shadow:0 2px 12px #0001}
+.status{font-size:14px;color:#888;text-align:center;min-height:1.4em}
+.hex{font-size:52px;font-weight:700;letter-spacing:-.02em;line-height:1.05;cursor:pointer}
+.sub{font-size:15px;opacity:.75}
+.bar{display:flex;gap:10px}
+button{font:inherit;font-weight:600;border:0;border-radius:16px;min-height:56px;padding:0 18px;cursor:pointer;background:#111;color:#fff}
+button.alt{background:#efefef;color:#111;flex:0 0 auto}
+button.main{flex:1}
+button:focus-visible{outline:3px solid #0a84ff;outline-offset:2px}
+button:disabled{opacity:.4}
+.hist{display:flex;gap:8px;overflow-x:auto;padding:4px 0 12px;min-height:52px}
+.hist b{flex:none;width:40px;height:40px;border-radius:12px;border:1px solid #0002;cursor:pointer}
+#result{position:fixed;inset:0;display:none;flex-direction:column;justify-content:flex-end;padding:calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 18px);gap:18px}
+#result.on{display:flex}
+#result .info{flex:1;display:flex;flex-direction:column;justify-content:center;gap:6px}
+#start{position:fixed;inset:0;background:#fff;display:flex;flex-direction:column;justify-content:center;padding:28px;gap:18px}
+#start h1{font-size:44px;line-height:1.05;margin:0;letter-spacing:-.02em}
+#start p{margin:0;color:#444;max-width:34ch}
+#start ol{margin:0;padding-left:1.2em;color:#444}
+#start li{margin:4px 0}
+#start button{flex:none}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 96px);transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+video,canvas{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <div class="cam" aria-hidden="true"></div>
+  <p class="hint">Plaque l'objet en haut de l'écran, juste sous la caméra, à 1 ou 2 cm. Luminosité au maximum.</p>
+  <div class="mid">
+    <div class="live" id="live" aria-label="Couleur vue en direct"></div>
+    <div class="status" id="status">Caméra éteinte</div>
+  </div>
+  <div class="hist" id="hist" aria-label="Couleurs mesurées"></div>
+  <div class="bar">
+    <button class="alt" id="calib" type="button">Blanc</button>
+    <button class="main" id="measure" type="button" disabled>Mesurer</button>
+  </div>
+</main>
+
+<section id="result" aria-live="polite">
+  <div class="info">
+    <div class="hex" id="rhex" title="Copier">#000000</div>
+    <div class="sub" id="rsub"></div>
+  </div>
+  <div class="bar">
+    <button class="alt" id="copy" type="button">Copier</button>
+    <button class="main" id="again" type="button">Encore</button>
+  </div>
+</section>
+
+<section id="start">
+  <h1>La couleur de ce que tu tiens.</h1>
+  <p>L'écran sert de lampe, la caméra avant mesure la lumière renvoyée par l'objet. Un flash noir mesure la lumière de la pièce et la retire.</p>
+  <ol>
+    <li>Luminosité de l'iPhone au maximum.</li>
+    <li>Une fois : appuie sur « Blanc » avec une feuille blanche.</li>
+    <li>Objet mat, à plat, juste sous la caméra.</li>
+  </ol>
+  <button class="main" id="go" type="button">Allumer la caméra</button>
+  <p class="status" id="err"></p>
+</section>
+
+<div class="toast" id="toast"></div>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c" width="64" height="48"></canvas>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const v = $('v'), cv = $('c'), cx = cv.getContext('2d', {willReadFrequently: true});
+const KEY_W = 'nocam-white', KEY_H = 'nocam-hist';
+let track = null, busy = false, locked = false, wakeLock = null;
+
+const store = {
+  get(k, d) { try { const s = localStorage.getItem(k); return s ? JSON.parse(s) : d; } catch { return d; } },
+  set(k, x) { try { localStorage.setItem(k, JSON.stringify(x)); } catch {} }
+};
+let white = store.get(KEY_W, null);
+let hist = store.get(KEY_H, []);
+
+const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const gam = c => { c = Math.min(1, Math.max(0, c)); return Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)); };
+const LUT = Array.from({length: 256}, (_, i) => lin(i));
+const hex = rgb => '#' + rgb.map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 1400); }
+
+// moyenne linéaire du centre de l'image
+function grab() {
+  if (v.readyState < 2) return null;
+  cx.drawImage(v, 0, 0, 64, 48);
+  const d = cx.getImageData(16, 12, 32, 24).data;
+  let r = 0, g = 0, b = 0, n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) { r += LUT[d[i]]; g += LUT[d[i + 1]]; b += LUT[d[i + 2]]; }
+  return [r / n, g / n, b / n];
+}
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function sample(ms) {
+  return new Promise(res => {
+    const acc = [0, 0, 0]; let n = 0; const end = performance.now() + ms;
+    const step = () => {
+      const s = grab(); if (s) { acc[0] += s[0]; acc[1] += s[1]; acc[2] += s[2]; n++; }
+      if (performance.now() < end) setTimeout(step, 30);
+      else res(n ? acc.map(x => x / n) : null);
+    };
+    step();
+  });
+}
+
+async function lock(on) {
+  if (!track || !track.getCapabilities) return false;
+  const caps = track.getCapabilities(), c = {};
+  if (caps.exposureMode?.includes(on ? 'manual' : 'continuous')) c.exposureMode = on ? 'manual' : 'continuous';
+  if (caps.whiteBalanceMode?.includes(on ? 'manual' : 'continuous')) c.whiteBalanceMode = on ? 'manual' : 'continuous';
+  if (!Object.keys(c).length) return false;
+  try { await track.applyConstraints({advanced: [c]}); return true; } catch { return false; }
+}
+
+// une mesure : écran blanc (lampe) puis flash noir (lumière de la pièce)
+async function measure() {
+  busy = true; $('measure').disabled = $('calib').disabled = true;
+  $('status').textContent = 'Ne bouge pas…';
+  await wait(700);
+  locked = await lock(true);
+  const W = await sample(450);
+  document.body.classList.add('black');
+  await wait(130);
+  const B = await sample(200);
+  document.body.classList.remove('black');
+  await lock(false);
+  busy = false; $('measure').disabled = $('calib').disabled = false;
+  if (!W || !B) { $('status').textContent = 'Pas d\'image de la caméra'; return null; }
+  const D = W.map((w, i) => Math.max(0, w - B[i]));
+  return {W, B, D};
+}
+
+function toRGB(D) {
+  let c;
+  if (white) c = D.map((x, i) => x / Math.max(white[i], 1e-4));
+  else { const m = Math.max(...D, 1e-4); c = D.map(x => x / m * Math.min(1, m * 2.2)); }
+  return c.map(gam);
+}
+
+function renderHist() {
+  $('hist').innerHTML = hist.map((h, i) => `<b data-i="${i}" style="background:${h}" aria-label="${h}"></b>`).join('');
+}
+
+async function copy(t) {
+  try { await navigator.clipboard.writeText(t); toast(t + ' copié'); } catch { toast('Copie impossible ici'); }
+}
+
+function showResult(h, rgb, D) {
+  const r = $('result'), y = 0.2126 * LUT[rgb[0]] + 0.7152 * LUT[rgb[1]] + 0.0722 * LUT[rgb[2]];
+  r.style.background = h; r.style.color = y > 0.25 ? '#111' : '#fff';
+  $('rhex').textContent = h;
+  const sig = Math.max(...D);
+  $('rsub').textContent = `rgb(${rgb.join(', ')})` + (white ? '' : ' · sans blanc de référence') + (sig < 0.02 ? ' · signal faible, rapproche l\'objet' : '');
+  r.classList.add('on');
+  const btns = r.querySelectorAll('button');
+  btns.forEach(b => b.style.cssText = y > 0.25 ? '' : 'background:#fff;color:#111');
+  btns[0].style.cssText = y > 0.25 ? 'background:#0001;color:#111' : 'background:#fff3;color:#fff';
+}
+
+$('measure').onclick = async () => {
+  if (busy) return;
+  const m = await measure(); if (!m) return;
+  const rgb = toRGB(m.D), h = hex(rgb);
+  hist = [h, ...hist.filter(x => x !== h)].slice(0, 24); store.set(KEY_H, hist); renderHist();
+  $('status').textContent = locked ? 'Exposition bloquée pendant la mesure' : 'Prêt';
+  showResult(h, rgb, m.D);
+};
+
+$('calib').onclick = async () => {
+  if (busy || !track) { if (!track) toast('Allume la caméra d\'abord'); return; }
+  $('status').textContent = 'Feuille blanche sous la caméra…';
+  const m = await measure(); if (!m) return;
+  if (Math.max(...m.D) < 0.01) { $('status').textContent = 'Trop sombre, rapproche la feuille'; return; }
+  white = m.D; store.set(KEY_W, white);
+  $('status').textContent = 'Blanc enregistré';
+  toast('Blanc de référence enregistré');
+};
+
+$('again').onclick = () => $('result').classList.remove('on');
+$('copy').onclick = () => copy($('rhex').textContent);
+$('rhex').onclick = () => copy($('rhex').textContent);
+$('hist').onclick = e => { const b = e.target.closest('b'); if (b) copy(hist[b.dataset.i]); };
+
+async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && track) keepAwake(); });
+
+function liveLoop() {
+  if (!busy && !$('result').classList.contains('on')) {
+    const s = grab(); if (s) $('live').style.background = hex(s.map(gam));
+  }
+  setTimeout(liveLoop, 120);
+}
+
+$('go').onclick = async () => {
+  $('err').textContent = '';
+  if (!navigator.mediaDevices?.getUserMedia) { $('err').textContent = 'Caméra indisponible : la page doit être ouverte en https dans Safari.'; return; }
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: 'user', width: {ideal: 640}, height: {ideal: 480}}});
+    v.srcObject = s; track = s.getVideoTracks()[0];
+    await v.play();
+    $('start').style.display = 'none';
+    $('measure').disabled = false;
+    $('status').textContent = white ? 'Prêt' : 'Prêt · fais « Blanc » une fois pour des couleurs justes';
+    keepAwake(); liveLoop();
+  } catch (e) {
+    $('err').textContent = 'Accès caméra refusé ou impossible (' + (e.name || e) + ').';
+  }
+};
+
+renderHist();
+}
+</script>
+</body>
+</html>
